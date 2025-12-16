@@ -23,6 +23,9 @@ async def main():
             # List available tools
             tools = await session.list_tools()
             print(f"Available tools: {[tool.name for tool in tools.tools]}")
+            print('==tool details==')
+            for tool in tools.tools:
+                print(f"{tool} \n")
 
 
 if __name__ == "__main__":
