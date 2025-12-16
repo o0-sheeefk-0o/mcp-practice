@@ -8,7 +8,7 @@ from contextlib import asynccontextmanager
 
 from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
-from mcp.types import Tool, CallToolResult
+from mcp.types import Tool, CallToolResult, Resource, Prompt
 
 
 class MCPClientManager:
@@ -48,14 +48,27 @@ class MCPClientManager:
         if self._session is not None:
             raise RuntimeError("Already connected to MCP server")
 
-        # streamable HTTPクライアントの作成
-        self._client_context = streamable_http_client(self.server_url)
-        self._read_stream, self._write_stream, _ = await self._client_context.__aenter__()
+        try:
+            # streamable HTTPクライアントの作成
+            self._client_context = streamable_http_client(self.server_url)
+            self._read_stream, self._write_stream, _ = await self._client_context.__aenter__()
 
-        # セッションの作成と初期化
-        self._session = ClientSession(self._read_stream, self._write_stream)
-        await self._session.__aenter__()
-        await self._session.initialize()
+            try:
+                # セッションの作成と初期化
+                self._session = ClientSession(self._read_stream, self._write_stream)
+                await self._session.__aenter__()
+                await self._session.initialize()
+            except:
+                # セッション初期化失敗時はクライアントコンテキストをクリーンアップ
+                await self._client_context.__aexit__(None, None, None)
+                raise
+        except:
+            # 例外発生時は状態をクリーンアップ
+            self._session = None
+            self._client_context = None
+            self._read_stream = None
+            self._write_stream = None
+            raise
 
     async def disconnect(self) -> None:
         """MCPサーバから切断"""
@@ -131,7 +144,7 @@ class MCPClientManager:
                 return tool
         return None
 
-    async def list_resources(self) -> List[Any]:
+    async def list_resources(self) -> List[Resource]:
         """
         サーバで利用可能なリソース一覧を取得
 
@@ -142,7 +155,7 @@ class MCPClientManager:
         resources_response = await self._session.list_resources()
         return resources_response.resources
 
-    async def list_prompts(self) -> List[Any]:
+    async def list_prompts(self) -> List[Prompt]:
         """
         サーバで利用可能なプロンプト一覧を取得
 
