@@ -27,5 +27,12 @@ def get_current_time() -> str:
 
 # メイン実行部分（直接実行する場合）
 if __name__ == "__main__":
-    # mcp.run()
-    mcp.run(transport='streamable-http')
+    import sys
+
+    # コマンドライン引数でトランスポートを切り替え
+    # デフォルトはstdio
+    transport = "stdio"
+    if len(sys.argv) > 1 and sys.argv[1] == "--http":
+        transport = "streamable-http"
+
+    mcp.run(transport=transport)
