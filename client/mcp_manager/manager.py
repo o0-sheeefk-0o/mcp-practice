@@ -1,201 +1,200 @@
-"""
-MCP Client Manager
-HTTP経由でMCPサーバと通信するための汎用的なマネージャークラス
-"""
-import asyncio
-from typing import Any, Dict, List, Optional
 from contextlib import asynccontextmanager
-
-from mcp import ClientSession
+from typing import Any, Dict, List, Optional, Literal
+from mcp.client.stdio import stdio_client
 from mcp.client.streamable_http import streamable_http_client
-from mcp.types import Tool, CallToolResult
+from mcp import ClientSession, StdioServerParameters, types
+
+TransportType = Literal['http', 'stdio']
 
 
 class MCPClientManager:
-    """
-    MCPサーバとの通信を管理する汎用クラス
-
-    使用例:
-        async with MCPClientManager("http://localhost:8000/mcp") as manager:
-            tools = await manager.list_tools()
-            result = await manager.call_tool("echo", {"message": "Hello"})
-    """
-
-    def __init__(self, server_url: str):
-        """
-        MCPClientManagerの初期化
-
-        Args:
-            server_url: MCPサーバのURL (例: "http://localhost:8000/mcp")
-        """
+    def __init__(self,
+                 transport: TransportType = 'stdio',
+                 server_url: Optional[str] = None,
+                 command: Optional[str] = None,
+                 args: Optional[List[str]] = None,
+                 env: Optional[Dict] = None):
+        # args
+        self.transport = transport
         self.server_url = server_url
-        self._session: Optional[ClientSession] = None
-        self._read_stream = None
-        self._write_stream = None
-        self._client_context = None
+        self.command = command
+        self.args = args
+        self.env = env
+
+        # Context variables
+        self.client_context = None
+        self.read_stream = None
+        self.write_stream = None
+        self.session = None
+
+        if server_url is None and transport == 'http':
+            self.server_url = server_url
+            self.transport = 'http'
+
+        if self.transport == 'http' and self.server_url is None:
+            raise ValueError(
+                'server url has to be specified when transport is http')
+
+        if self.transport == 'stdio' and not self.command:
+            raise ValueError(
+                'command has to be specified when transport is stdio')
+
+    @classmethod
+    def from_stdio(cls, command: str, args: List[str], env: Optional[Dict] = {}):
+        return cls(transport='stdio', command=command, args=args, env=env)
+
+    @classmethod
+    def from_http(cls, server_url: str):
+        return cls(transport='http', server_url=server_url)
 
     async def __aenter__(self):
-        """非同期コンテキストマネージャのエントリー"""
         await self.connect()
         return self
 
     async def __aexit__(self, exc_type, exc_val, exc_tb):
-        """非同期コンテキストマネージャのエグジット"""
         await self.disconnect()
 
-    async def connect(self) -> None:
-        """MCPサーバへ接続"""
-        if self._session is not None:
-            raise RuntimeError("Already connected to MCP server")
+    async def connect(self):
+        try:
+            # Client Context の初期化
+            if self.transport == 'stdio':
+                stdio_params = StdioServerParameters(
+                    command=self.command, args=self.args, env=self.env)
+                self.client_context = stdio_client(stdio_params)
+                print('stdio client created')
+                self.read_stream, self.write_stream = await self.client_context.__aenter__()
 
-        # streamable HTTPクライアントの作成
-        self._client_context = streamable_http_client(self.server_url)
-        self._read_stream, self._write_stream, _ = await self._client_context.__aenter__()
+            elif self.transport == 'http':
+                self.client_context = streamable_http_client(self.server_url)
+                print('http client created')
+                self.read_stream, self.write_stream, _ = await self.client_context.__aenter__()
 
-        # セッションの作成と初期化
-        self._session = ClientSession(self._read_stream, self._write_stream)
-        await self._session.__aenter__()
-        await self._session.initialize()
+            # Session の初期化
+            try:
+                self.session = ClientSession(
+                    self.read_stream, self.write_stream)
+                await self.session.__aenter__()
+                await self.session.initialize()
+            except Exception as e:
+                await self.client_context.__aexit__(None, None, None)
+                self.client = None
+                raise
 
-    async def disconnect(self) -> None:
-        """MCPサーバから切断"""
-        if self._session is not None:
-            await self._session.__aexit__(None, None, None)
-            self._session = None
+        except:
+            self.client_context = None
+            self.read_stream = None
+            self.write_stream = None
+            self.session = None
+            raise
 
-        if self._client_context is not None:
-            await self._client_context.__aexit__(None, None, None)
-            self._client_context = None
+    async def disconnect(self):
+        # Session クローズ
+        if self.session is not None:
+            await self.session.__aexit__(None, None, None)
 
-        self._read_stream = None
-        self._write_stream = None
+        # Client Context のクローズ
+        if self.client_context is not None:
+            await self.client_context.__aexit__(None, None, None)
 
-    def _ensure_connected(self) -> None:
-        """接続状態を確認"""
-        if self._session is None:
-            raise RuntimeError("Not connected to MCP server. Use 'async with' or call connect() first.")
+        self.read_stream = None
+        self.write_stream = None
 
-    async def list_tools(self) -> List[Tool]:
+    def _ensure_connection(self):
+        if self.session is None:
+            raise RuntimeError('No Session is detected')
+
+    async def list_tools(self):
+        self._ensure_connection()
+        result = await self.session.list_tools()
+        tools = result.tools
+        return tools
+
+
+@asynccontextmanager
+async def mcp_session(
+        transport: Optional[TransportType] = 'http',
+        server_url: Optional[str] = None,
+        command: Optional[str] = None,
+        args: Optional[List[str]] = [],
+        env: Optional[Dict] = {}):
+
+    # validation
+    if transport == 'http' and not server_url:
+        raise ValueError(
+            'server url has to be specified when transport is http')
+
+    if transport == 'stdio' and not command:
+        raise ValueError(
+            'command has to be specified when transport is stdio')
+
+    client = None
+    read_stream = None
+    write_stream = None
+
+    if transport == 'http':
+        client = streamable_http_client(server_url)
+
+    elif transport == 'stdio':
+        params = StdioServerParameters(command=command, args=args, env=env)
+        client = stdio_client(params)
+
+    else:
+        raise ValueError('weird transport detected')
+
+    async with client as stream:
+        if transport == 'http':
+            read_stream, write_stream, _ = stream
+        elif transport == 'stdio':
+            read_stream, write_stream = stream
+
+        async with ClientSession(read_stream, write_stream) as session:
+            await session.initialize()
+            yield session
+
+
+@asynccontextmanager
+async def mcp_session_http(server_url: str):
+    async with mcp_session(transport='http', server_url=server_url) as session:
+        yield session
+
+
+@asynccontextmanager
+async def mcp_session_stdio(command: str, args: List[str], env: Optional[Dict] = {}):
+    async with mcp_session(transport='stdio', command=command, args=args, env=env) as session:
+        yield session
+
+
+class MCPClientSupporter:
+    def __init__(self, session: ClientSession):
+        self.session = session
+
+    async def list_tools(self):
+        result = await self.session.list_tools()
+        return result.tools
+
+    async def list_resources(self):
+        result = await self.session.list_resources()
+        return result.resources
+
+    async def list_prompts(self):
+        result = await self.session.list_prompts()
+        return result.prompts
+
+    async def get_prompt(self, name: str, arguments: dict[str, str] | None = None):
         """
-        サーバで利用可能なツール一覧を取得
+        get_prompt Usage
 
-        Returns:
-            ツールのリスト
+        prompt = await supporter.get_prompt(
+            "greet_user", 
+            arguments={"name": "Alice", "style": "friendly"}
+        )
         """
-        self._ensure_connected()
-        tools_response = await self._session.list_tools()
-        return tools_response.tools
+        result = await self.session.get_prompt(name=name, arguments=arguments)
 
-    async def get_tool_names(self) -> List[str]:
-        """
-        サーバで利用可能なツール名の一覧を取得
-
-        Returns:
-            ツール名のリスト
-        """
-        tools = await self.list_tools()
-        return [tool.name for tool in tools]
-
-    async def call_tool(self, tool_name: str, arguments: Optional[Dict[str, Any]] = None) -> CallToolResult:
-        """
-        指定したツールを呼び出す
-
-        Args:
-            tool_name: 呼び出すツール名
-            arguments: ツールに渡す引数の辞書
-
-        Returns:
-            ツール実行結果
-        """
-        self._ensure_connected()
-
-        if arguments is None:
-            arguments = {}
-
-        result = await self._session.call_tool(tool_name, arguments)
-        return result
-
-    async def get_tool_info(self, tool_name: str) -> Optional[Tool]:
-        """
-        特定のツールの詳細情報を取得
-
-        Args:
-            tool_name: ツール名
-
-        Returns:
-            ツール情報、見つからない場合はNone
-        """
-        tools = await self.list_tools()
-        for tool in tools:
-            if tool.name == tool_name:
-                return tool
-        return None
-
-    async def list_resources(self) -> List[Any]:
-        """
-        サーバで利用可能なリソース一覧を取得
-
-        Returns:
-            リソースのリスト
-        """
-        self._ensure_connected()
-        resources_response = await self._session.list_resources()
-        return resources_response.resources
-
-    async def list_prompts(self) -> List[Any]:
-        """
-        サーバで利用可能なプロンプト一覧を取得
-
-        Returns:
-            プロンプトのリスト
-        """
-        self._ensure_connected()
-        prompts_response = await self._session.list_prompts()
-        return prompts_response.prompts
-
-
-class MCPToolExecutor:
-    """
-    MCPツールの実行を簡素化するヘルパークラス
-    """
-
-    def __init__(self, manager: MCPClientManager):
-        """
-        MCPToolExecutorの初期化
-
-        Args:
-            manager: MCPClientManagerインスタンス
-        """
-        self.manager = manager
-
-    async def execute(self, tool_name: str, **kwargs) -> Any:
-        """
-        ツールを実行し、結果を取得
-
-        Args:
-            tool_name: ツール名
-            **kwargs: ツールに渡す引数
-
-        Returns:
-            ツール実行結果の内容
-        """
-        result = await self.manager.call_tool(tool_name, kwargs)
-        return result.content
-
-    async def execute_multiple(self, calls: List[Dict[str, Any]]) -> List[Any]:
-        """
-        複数のツールを順次実行
-
-        Args:
-            calls: [{"tool": "tool_name", "args": {...}}, ...] の形式のリスト
-
-        Returns:
-            各ツール実行結果のリスト
-        """
-        results = []
-        for call in calls:
-            tool_name = call.get("tool")
-            args = call.get("args", {})
-            result = await self.execute(tool_name, **args)
-            results.append(result)
-        return results
+    async def call_tool(
+            self,
+            name: str,
+            arguments: dict[str, Any] | None = None,
+    ):
+        result = await self.session.call_tool(name, arguments or {})
+        return result.structuredContent["result"]

@@ -2,15 +2,17 @@
 MCPClientManagerの使用例
 """
 import asyncio
+import traceback
+import os
 from mcp_manager import MCPClientManager
-from mcp_manager.manager import MCPToolExecutor
+# from mcp_manager.manager import MCPToolExecutor
 
 
 async def example_basic_usage():
     """基本的な使用例"""
     print("=== 基本的な使用例 ===\n")
 
-    async with MCPClientManager("http://localhost:8000/mcp") as manager:
+    async with MCPClientManager(transport='http', server_url="http://localhost:8000/mcp") as manager:
         # 利用可能なツール一覧を取得
         tools = await manager.list_tools()
         print(f"利用可能なツール数: {len(tools)}")
@@ -20,21 +22,26 @@ async def example_basic_usage():
         print()
 
         # ツール名のみを取得
-        tool_names = await manager.get_tool_names()
-        print(f"ツール名一覧: {tool_names}\n")
+        # tool_names = await manager.get_tool_names()
+        # print(f"ツール名一覧: {tool_names}\n")
 
         # 特定のツール情報を取得
-        echo_info = await manager.get_tool_info("echo")
-        if echo_info:
-            print(f"echoツールの詳細: {echo_info}\n")
+        # echo_info = await manager.get_tool_info("echo")
+        # if echo_info:
+        #     print(f"echoツールの詳細: {echo_info}\n")
 
-        # ツールを呼び出す
-        result = await manager.call_tool("echo", {"message": "Hello, MCP!"})
-        print(f"echoツールの実行結果: {result.content}\n")
+        # # ツールを呼び出す
+        # result = await manager.call_tool("echo", {"message": "Hello, MCP!"})
+        # print(f"echoツールの実行結果: {result.content}\n")
 
-        # 現在時刻を取得
-        time_result = await manager.call_tool("get_current_time")
-        print(f"現在時刻: {time_result.content}\n")
+        # # 現在時刻を取得
+        # time_result = await manager.call_tool("get_current_time")
+        # print(f"現在時刻: {time_result.content}\n")
+
+
+async def example_stdio_usage():
+    async with MCPClientManager(transport='stdio', command='python3', args=[os.path.join(os.path.dirname(__file__), '..', 'mcp-server', 'main.py')]) as manager:
+        await manager.list_tools()
 
 
 async def example_tool_executor():
@@ -104,12 +111,14 @@ async def example_error_handling():
 async def main():
     """すべての例を実行"""
     try:
-        await example_basic_usage()
-        await example_tool_executor()
-        await example_manual_connection()
-        await example_error_handling()
+        # await example_basic_usage()
+        await example_stdio_usage()
+        # await example_tool_executor()
+        # await example_manual_connection()
+        # await example_error_handling()
 
     except Exception as e:
+        traceback.print_exc()
         print(f"\nエラーが発生しました: {e}")
         print("MCPサーバが http://localhost:8000/mcp で起動していることを確認してください")
 

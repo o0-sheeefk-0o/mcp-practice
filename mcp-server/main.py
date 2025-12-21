@@ -1,6 +1,8 @@
 """
 最小限のMCPサーバー実装
 """
+import sys
+import argparse
 from mcp.server.fastmcp import FastMCP
 
 # サーバーインスタンス作成
@@ -27,5 +29,16 @@ def get_current_time() -> str:
 
 # メイン実行部分（直接実行する場合）
 if __name__ == "__main__":
-    # mcp.run()
-    mcp.run(transport='streamable-http')
+    arg_transport = 'stdio'
+
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--transport')
+    args = parser.parse_args()
+    transport = args.transport
+
+    if transport and transport == 'http':
+        arg_transport = 'streamable-http'
+    elif transport and transport == 'stdio':
+        arg_transport = 'stdio'
+
+    mcp.run(arg_transport)
